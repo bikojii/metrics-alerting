@@ -46,9 +46,10 @@ func (s *Store) Insert(ctx context.Context, b monitor.Batch) (int, error) {
 	}
 	var inserted int
 	for _, sample := range b.Samples {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO monitor_series VALUES ($1, $2, $3, $4)
+		latest, err := tx.ExecContext(ctx, `INSERT INTO monitor_series VALUES ($1, $2, $3, $4)
 			ON CONFLICT (source, name) DO UPDATE SET latest_at = EXCLUDED.latest_at, latest_value = EXCLUDED.latest_value
-			WHERE monitor_series.latest_at < EXCLUDED.latest_at`, b.Source, sample.Name, b.ObservedAt, sample.Value); err != nil {
+			WHERE monitor_series.latest_at < EXCLUDED.latest_at`, b.Source, sample.Name, b.ObservedAt, sample.Value)
+		if err != nil {
 			return 0, err
 		}
 		result, err := tx.ExecContext(ctx, `INSERT INTO monitor_points VALUES ($1, $2, $3, $4)
@@ -61,6 +62,15 @@ func (s *Store) Insert(ctx context.Context, b monitor.Batch) (int, error) {
 			return 0, err
 		}
 		inserted += int(n)
+		updated, err := latest.RowsAffected()
+		if err != nil {
+			return 0, err
+		}
+		if updated > 0 && n > 0 {
+			if err := evaluate(ctx, tx, b.Source, sample, b.ObservedAt); err != nil {
+				return 0, err
+			}
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err

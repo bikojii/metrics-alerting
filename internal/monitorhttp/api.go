@@ -24,6 +24,9 @@ func Routes(service *monitor.Service, token string) http.Handler {
 	r := chi.NewRouter()
 	r.With(a.requireWriteToken).Post("/samples", a.ingest)
 	r.Get("/series", a.series)
+	r.With(a.requireWriteToken).Post("/rules", a.createRule)
+	r.Get("/rules", a.rules)
+	r.Get("/alerts", a.alerts)
 	r.Get("/series/{source}/{name}/history", a.history)
 	return r
 }

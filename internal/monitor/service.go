@@ -6,6 +6,9 @@ import (
 )
 
 type Store interface {
+	CreateRule(context.Context, Rule) (Rule, error)
+	ListRules(context.Context) ([]Rule, error)
+	ListAlerts(context.Context, bool) ([]Alert, error)
 	Insert(context.Context, Batch) (int, error)
 	ListSeries(context.Context) ([]Series, error)
 	History(context.Context, string, string, time.Time, time.Time, int) ([]Point, error)
