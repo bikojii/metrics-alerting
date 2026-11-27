@@ -1,0 +1,42 @@
+services:
+  database:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: monitor
+      POSTGRES_USER: monitor
+      POSTGRES_PASSWORD: monitor_demo
+    volumes:
+      - monitor-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U monitor -d monitor"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  monitor:
+    build: .
+    image: coursework/metrics-alerting:local
+    environment:
+      MONITOR_DATABASE_URL: postgres://monitor:monitor_demo@database:5432/monitor?sslmode=disable
+      MONITOR_WRITE_TOKEN: ${MONITOR_WRITE_TOKEN:-demo-monitor-token}
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      database:
+        condition: service_healthy
+  media:
+    build: .
+    image: coursework/metrics-alerting:local
+    command: ["media", "-a", "0.0.0.0:8081"]
+    ports:
+      - "127.0.0.1:8081:8081"
+  agent:
+    build: .
+    image: coursework/metrics-alerting:local
+    command: ["agent", "-a", "http://monitor:8080", "-source", "media-demo", "-metrics-url", "http://media:8081/telemetry", "-p", "2", "-r", "2"]
+    environment:
+      MONITOR_WRITE_TOKEN: ${MONITOR_WRITE_TOKEN:-demo-monitor-token}
+    depends_on:
+      - monitor
+      - media
+volumes:
+  monitor-data:

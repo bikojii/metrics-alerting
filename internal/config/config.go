@@ -16,6 +16,9 @@ type AgentConfig struct {
 	ServerAddress  string
 	ReportInterval int
 	PollInterval   int
+	Source         string
+	MetricsURL     string
+	Disk           string
 }
 
 func NormalizeServerAddress(address string) (string, error) {
@@ -65,6 +68,9 @@ func LoadAgentConfig() *AgentConfig {
 	fs.StringVar(&cfg.ServerAddress, "a", "http://localhost:8080", "Address of metrics server")
 	fs.IntVar(&cfg.ReportInterval, "r", 10, "Report interval in seconds")
 	fs.IntVar(&cfg.PollInterval, "p", 2, "Poll interval in seconds")
+	fs.StringVar(&cfg.Source, "source", "", "Source identifier for historical monitoring")
+	fs.StringVar(&cfg.MetricsURL, "metrics-url", "", "Application JSON metrics endpoint")
+	fs.StringVar(&cfg.Disk, "disk", ".", "Path on the filesystem to monitor")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		log.Fatal(err)
 	}
