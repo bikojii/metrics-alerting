@@ -20,6 +20,8 @@ import (
 
 	"github.com/bikojii/metrics-alerting/internal/config"
 	models "github.com/bikojii/metrics-alerting/internal/model"
+	"github.com/bikojii/metrics-alerting/internal/monitor"
+	"github.com/bikojii/metrics-alerting/internal/monitoragent"
 )
 
 type Agent struct {
@@ -208,18 +210,34 @@ func (a *Agent) Run(ctx context.Context) error {
 
 func main() {
 	cfg := config.LoadAgentConfig()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	poll := time.Duration(cfg.PollInterval) * time.Second
+	report := time.Duration(cfg.ReportInterval) * time.Second
+	if cfg.Source != "" {
+		if !monitor.ValidIdentifier(cfg.Source) {
+			log.Fatal("invalid source identifier")
+		}
+		if cfg.MetricsURL != "" {
+			target, err := url.Parse(cfg.MetricsURL)
+			if err != nil || (target.Scheme != "http" && target.Scheme != "https") || target.Hostname() == "" || target.User != nil || target.Fragment != "" {
+				log.Fatal("metrics-url must be an HTTP(S) endpoint without credentials or fragment")
+			}
+		}
+		a := monitoragent.Agent{Source: cfg.Source, Server: cfg.ServerAddress, Target: cfg.MetricsURL,
+			Token: os.Getenv("MONITOR_WRITE_TOKEN"), Disk: cfg.Disk}
+		a.Run(ctx, poll, report)
+		return
+	}
+	if cfg.MetricsURL != "" {
+		log.Fatal("metrics-url requires -source")
+	}
 
 	log.Println("Agent will send metrics to", cfg.ServerAddress)
 	log.Println("Report interval:", cfg.ReportInterval, "seconds")
 	log.Println("Poll interval:", cfg.PollInterval, "seconds")
 
-	a := NewAgent(
-		cfg.ServerAddress,
-		time.Duration(cfg.PollInterval)*time.Second,
-		time.Duration(cfg.ReportInterval)*time.Second,
-	)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	a := NewAgent(cfg.ServerAddress, poll, report)
 	if err := a.Run(ctx); err != nil {
 		log.Fatal(err)
 	}
