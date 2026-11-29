@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Эфир — аудиостудия</title>
+<link rel="stylesheet" href="/studio/studio.css">
+<script src="/studio/studio.js" defer></script>
+</head>
+<body>
+<header class="masthead"><a class="brand" href="/"><span aria-hidden="true">◉</span> Эфир</a><a href="#playlist">Плейлист</a></header>
+<main>
+<section class="hero" aria-labelledby="track-title">
+  <div class="cover" aria-hidden="true"><div class="orbit"></div><div class="orbit orbit-inner"></div><canvas id="wave"></canvas></div>
+  <div class="player">
+    {{with index .Tracks 0}}
+    <p id="genre" class="genre">{{.Style}}</p>
+    <h1 id="track-title">{{.Title}}</h1>
+    <audio id="audio" preload="none" controls src="/media/{{.File}}"></audio>
+    {{end}}
+    <div class="player-controls" hidden>
+      <div class="timeline"><input id="seek" type="range" min="0" max="100" value="0" aria-label="Позиция воспроизведения"><div><time id="elapsed">0:00</time><time id="duration">0:00</time></div></div>
+      <div class="toolbar">
+        <button id="prev" type="button" aria-label="Предыдущая композиция">❘◀</button>
+        <button id="play" type="button" class="play" aria-label="Воспроизвести">▶</button>
+        <button id="next" type="button" aria-label="Следующая композиция">▶❘</button>
+        <button id="repeat" type="button" aria-label="Повтор композиции" aria-pressed="false">↻</button>
+        <input id="volume" type="range" min="0" max="1" step=".05" value=".7" aria-label="Громкость">
+      </div>
+    </div>
+    <p id="play-status" class="status" role="status"></p>
+  </div>
+</section>
+<section class="library" id="playlist" aria-labelledby="playlist-title">
+  <h2 id="playlist-title">Плейлист</h2>
+  <ol>
+    {{range .Tracks}}
+    <li>
+      <button class="track" type="button" data-file="{{.File}}" data-title="{{.Title}}" data-genre="{{.Style}}" data-seconds="{{.Duration}}">
+        <span class="track-mark" aria-hidden="true">▶</span><span><strong>{{.Title}}</strong><small>{{.Style}}</small></span><span class="seconds">{{.Duration}} сек</span>
+      </button>
+      <a class="download" href="/media/{{.File}}" download aria-label="Скачать {{.Title}}">↓</a>
+    </li>
+    {{end}}
+  </ol>
+</section>
+</main>
+<footer>{{if .Demo}}<button id="open-demo" type="button" title="Открыть панель нагрузки (Alt+Shift+L)" aria-label="Открыть панель нагрузки">⌘</button>{{end}}</footer>
+{{if .Demo}}
+<dialog id="demo">
+  <div class="dialog-head"><h2>Демонстрация нагрузки</h2><form method="dialog"><button type="submit" aria-label="Закрыть">×</button></form></div>
+  <p>Нагрузка действует внутри медиасервера до 90 секунд.</p>
+  <div class="demo-actions">
+    <button type="button" data-action="cpu">Загрузить CPU</button>
+    <button type="button" data-action="memory">Занять 96 МБ ОЗУ</button>
+    <button type="button" data-action="disk">Записать 32 МБ на диск</button>
+    <button type="button" data-action="slow">Задержка 450 мс</button>
+    <button type="button" data-action="error">Ответ HTTP 503</button>
+    <button type="button" data-action="stop" class="stop">Сбросить нагрузку</button>
+  </div>
+  <p id="demo-state"></p><p id="demo-status" class="status" role="status"></p>
+</dialog>
+{{end}}
+</body>
+</html>

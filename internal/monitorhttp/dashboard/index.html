@@ -17,7 +17,8 @@
 <label>Метрика<select id="metric"></select></label>
 <label>Период<select id="range"><option value="5">5 минут</option><option value="15">15 минут</option><option value="60">1 час</option></select></label>
 </div></div>
-<div class="reading"><strong id="value">—</strong><p id="sample-time"></p></div>
+<div id="metric-cards" class="metric-cards" aria-label="Основные метрики" hidden></div>
+<div class="reading"><div><strong id="value">—</strong><p id="metric-description"></p><p id="sample-time"></p></div><button id="rule-for-metric" type="button" hidden>Задать порог</button></div>
 <div class="chart"><canvas id="plot" height="246" role="img" aria-label="График значений выбранной метрики"></canvas><p id="empty" hidden>За выбранный период нет измерений.</p></div>
 <details><summary>Последние измерения</summary><table aria-label="Значения метрики"><thead><tr><th>Время</th><th>Значение</th></tr></thead><tbody id="points"></tbody></table></details>
 </section>
@@ -29,13 +30,14 @@
 <h2 id="rules-title">Правила алертинга</h2>
 <ul id="rules"></ul>
 <form id="rule-form">
-<label>Источник<input name="source" required pattern="[A-Za-z][A-Za-z0-9_.\-]{0,63}"></label>
-<label>Метрика<input name="metric" required pattern="[A-Za-z][A-Za-z0-9_.\-]{0,63}"></label>
+<label>Источник<input name="source" list="known-sources" required pattern="[A-Za-z][A-Za-z0-9_.\-]{0,63}"></label>
+<label>Метрика<input name="metric" list="known-metrics" required pattern="[A-Za-z][A-Za-z0-9_.\-]{0,63}"></label>
 <label>Сравнение<select name="operator"><option value="gt">Больше</option><option value="lt">Меньше</option></select></label>
-<label>Порог<input name="threshold" type="number" required step="any"></label>
+<label><span id="threshold-label">Порог</span><input name="threshold" type="number" required step="any"></label>
 <label>Токен записи<input name="token" type="password" autocomplete="off"></label>
 <button>Создать правило</button>
 </form>
+<datalist id="known-sources"></datalist><datalist id="known-metrics"></datalist>
 <p id="rule-message" role="status"></p>
 </section>
 </main>

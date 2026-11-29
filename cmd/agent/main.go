@@ -225,7 +225,7 @@ func main() {
 			}
 		}
 		a := monitoragent.Agent{Source: cfg.Source, Server: cfg.ServerAddress, Target: cfg.MetricsURL,
-			Token: os.Getenv("MONITOR_WRITE_TOKEN"), Disk: cfg.Disk}
+			Token: os.Getenv("MONITOR_WRITE_TOKEN"), Disk: cfg.Disk, TargetOnly: cfg.TargetOnly}
 		a.Run(ctx, poll, report)
 		return
 	}

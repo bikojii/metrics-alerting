@@ -19,6 +19,7 @@ type AgentConfig struct {
 	Source         string
 	MetricsURL     string
 	Disk           string
+	TargetOnly     bool
 }
 
 func NormalizeServerAddress(address string) (string, error) {
@@ -37,6 +38,9 @@ func NormalizeServerAddress(address string) (string, error) {
 }
 
 func (c *AgentConfig) Validate() error {
+	if c.TargetOnly && (c.Source == "" || c.MetricsURL == "") {
+		return fmt.Errorf("-target-only requires -source and -metrics-url")
+	}
 	maxSeconds := int64((1<<63 - 1) / time.Second)
 	if c.PollInterval <= 0 || c.ReportInterval <= 0 || int64(c.PollInterval) > maxSeconds || int64(c.ReportInterval) > maxSeconds {
 		return fmt.Errorf("poll and report intervals must be positive and fit time.Duration")
@@ -71,6 +75,7 @@ func LoadAgentConfig() *AgentConfig {
 	fs.StringVar(&cfg.Source, "source", "", "Source identifier for historical monitoring")
 	fs.StringVar(&cfg.MetricsURL, "metrics-url", "", "Application JSON metrics endpoint")
 	fs.StringVar(&cfg.Disk, "disk", ".", "Path on the filesystem to monitor")
+	fs.BoolVar(&cfg.TargetOnly, "target-only", false, "Collect application metrics without sampling the agent host")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		log.Fatal(err)
 	}
