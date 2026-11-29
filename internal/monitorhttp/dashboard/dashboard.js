@@ -81,7 +81,7 @@ byId("metric-cards").addEventListener("click", (event) => {
   const button = event.target.closest("button[data-metric]");
   if (!button) return;
   byId("metric").value = button.dataset.metric;
-  history().catch(showError);
+  loadHistory().catch(showError);
   byId("metric-cards").querySelector('[aria-pressed="true"]')?.focus();
 });
 
@@ -181,7 +181,7 @@ function draw() {
   if (last !== first) ctx.fillText(shortTime.format(new Date(last)), width - margin.right, height - 9);
 }
 
-async function history() {
+async function loadHistory() {
   const id = ++historyRequest;
   const source = byId("source").value, name = byId("metric").value;
   const row = series.find((series) => series.source === source && series.name === name);
@@ -247,16 +247,16 @@ async function refresh() {
       li.textContent = sourceName(rule.source) + " / " + nameOf(rule.metric) + " " + condition(rule);
       return li;
     }));
-    await history();
+    await loadHistory();
     byId("updated").textContent = "Обновлено в " + shortTime.format(new Date());
     byId("error").hidden = true;
   } catch (error) { showError(error); }
   finally { busy = false; }
 }
 
-byId("source").addEventListener("change", () => { updateMetrics(); history().catch(showError); });
-byId("metric").addEventListener("change", () => history().catch(showError));
-byId("range").addEventListener("change", () => history().catch(showError));
+byId("source").addEventListener("change", () => { updateMetrics(); loadHistory().catch(showError); });
+byId("metric").addEventListener("change", () => loadHistory().catch(showError));
+byId("range").addEventListener("change", () => loadHistory().catch(showError));
 byId("active-only").addEventListener("change", refresh);
 new ResizeObserver(draw).observe(byId("plot"));
 
