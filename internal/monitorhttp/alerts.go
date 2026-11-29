@@ -8,16 +8,23 @@ import (
 )
 
 func (a API) createRule(w http.ResponseWriter, r *http.Request) {
-	var rule monitor.Rule
-	if err := decode(w, r, &rule); err != nil {
+	var input struct {
+		Source    string   `json:"source"`
+		Metric    string   `json:"metric"`
+		Operator  string   `json:"operator"`
+		Threshold *float64 `json:"threshold"`
+	}
+	if err := decode(w, r, &input); err != nil {
 		a.respond(w, nil, err)
 		return
 	}
-	if rule.ID != 0 {
+	if input.Threshold == nil {
 		a.respond(w, nil, monitor.ErrInvalid)
 		return
 	}
-	created, err := a.service.CreateRule(r.Context(), rule)
+	created, err := a.service.CreateRule(r.Context(), monitor.Rule{
+		Source: input.Source, Metric: input.Metric, Operator: input.Operator, Threshold: *input.Threshold,
+	})
 	if err != nil {
 		a.respond(w, nil, err)
 		return

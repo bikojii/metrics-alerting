@@ -24,14 +24,14 @@ services:
       database:
         condition: service_healthy
   media:
-    build: .
     image: coursework/metrics-alerting:local
+    pull_policy: never
     command: ["media", "-a", "0.0.0.0:8081"]
     ports:
       - "127.0.0.1:8081:8081"
   agent:
-    build: .
     image: coursework/metrics-alerting:local
+    pull_policy: never
     command: ["agent", "-a", "http://monitor:8080", "-source", "media-demo", "-metrics-url", "http://media:8081/telemetry", "-p", "2", "-r", "2"]
     environment:
       MONITOR_WRITE_TOKEN: ${MONITOR_WRITE_TOKEN:-demo-monitor-token}

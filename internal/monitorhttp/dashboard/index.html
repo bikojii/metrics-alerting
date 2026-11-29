@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Мониторинг</title>
+<link rel="stylesheet" href="./styles.css">
+<script src="./dashboard.js" defer></script>
+</head>
+<body>
+<header><div><h1>Мониторинг</h1><p id="updated" aria-live="polite">Загрузка данных…</p></div><a href="#alert-list">Инциденты <span id="active-count">0</span></a></header>
+<main>
+<p id="error" role="alert" hidden></p>
+<section aria-labelledby="time-series">
+<div class="section-head"><h2 id="time-series">Метрики</h2><div class="filters">
+<label>Источник<select id="source"></select></label>
+<label>Метрика<select id="metric"></select></label>
+<label>Период<select id="range"><option value="5">5 минут</option><option value="15">15 минут</option><option value="60">1 час</option></select></label>
+</div></div>
+<div class="reading"><strong id="value">—</strong><p id="sample-time"></p></div>
+<div class="chart"><canvas id="plot" height="246" role="img" aria-label="График значений выбранной метрики"></canvas><p id="empty" hidden>За выбранный период нет измерений.</p></div>
+<details><summary>Последние измерения</summary><table aria-label="Значения метрики"><thead><tr><th>Время</th><th>Значение</th></tr></thead><tbody id="points"></tbody></table></details>
+</section>
+<section aria-labelledby="alert-list">
+<div class="section-head"><h2 id="alert-list">Инциденты</h2><label class="check"><input id="active-only" type="checkbox"> Только активные</label></div>
+<div class="table-wrap"><table><thead><tr><th>Статус</th><th>Источник и метрика</th><th>Условие</th><th>Открыт</th><th>Закрыт</th></tr></thead><tbody id="alerts"></tbody></table></div>
+</section>
+<section aria-labelledby="rules-title">
+<h2 id="rules-title">Правила алертинга</h2>
+<ul id="rules"></ul>
+<form id="rule-form">
+<label>Источник<input name="source" required pattern="[A-Za-z][A-Za-z0-9_.\-]{0,63}"></label>
+<label>Метрика<input name="metric" required pattern="[A-Za-z][A-Za-z0-9_.\-]{0,63}"></label>
+<label>Сравнение<select name="operator"><option value="gt">Больше</option><option value="lt">Меньше</option></select></label>
+<label>Порог<input name="threshold" type="number" required step="any"></label>
+<label>Токен записи<input name="token" type="password" autocomplete="off"></label>
+<button>Создать правило</button>
+</form>
+<p id="rule-message" role="status"></p>
+</section>
+</main>
+</body>
+</html>

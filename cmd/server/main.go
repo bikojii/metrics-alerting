@@ -35,6 +35,10 @@ func main() {
 		}
 		defer history.Close()
 		r.Mount("/api/v1", monitorhttp.Routes(monitor.New(history), os.Getenv("MONITOR_WRITE_TOKEN")))
+		r.Get("/dashboard", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/dashboard/", http.StatusMovedPermanently)
+		})
+		r.Mount("/dashboard/", http.StripPrefix("/dashboard", monitorhttp.Dashboard()))
 		r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
 			if err := history.Ping(r.Context()); err != nil {
 				http.Error(w, "database unavailable", http.StatusServiceUnavailable)

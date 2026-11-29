@@ -43,10 +43,25 @@ func (a API) requireWriteToken(next http.Handler) http.Handler {
 }
 
 func (a API) ingest(w http.ResponseWriter, r *http.Request) {
-	var batch monitor.Batch
-	if err := decode(w, r, &batch); err != nil {
+	var input struct {
+		Source     string    `json:"source"`
+		ObservedAt time.Time `json:"observed_at"`
+		Samples    []struct {
+			Name  string   `json:"name"`
+			Value *float64 `json:"value"`
+		} `json:"samples"`
+	}
+	if err := decode(w, r, &input); err != nil {
 		a.respond(w, nil, err)
 		return
+	}
+	batch := monitor.Batch{Source: input.Source, ObservedAt: input.ObservedAt, Samples: make([]monitor.Sample, 0, len(input.Samples))}
+	for _, sample := range input.Samples {
+		if sample.Value == nil {
+			a.respond(w, nil, monitor.ErrInvalid)
+			return
+		}
+		batch.Samples = append(batch.Samples, monitor.Sample{Name: sample.Name, Value: *sample.Value})
 	}
 	inserted, err := a.service.Ingest(r.Context(), batch)
 	a.respond(w, map[string]int{"inserted": inserted}, err)

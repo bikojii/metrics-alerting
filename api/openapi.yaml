@@ -1,0 +1,167 @@
+openapi: 3.0.3
+info:
+  title: Metrics Alerting
+  version: 1.0.0
+servers:
+  - url: /api/v1
+paths:
+  /samples:
+    post:
+      summary: Save a batch of samples from one source
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Batch' }
+      responses:
+        '200':
+          description: Number of new points. An identical retry returns zero.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [inserted]
+                properties:
+                  inserted: { type: integer, minimum: 0 }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /series:
+    get:
+      summary: List series and their most recent points
+      responses:
+        '200':
+          description: Catalog ordered by source and name
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Series' }
+  /series/{source}/{name}/history:
+    get:
+      summary: Find the most recent points in a time range
+      parameters:
+        - { name: source, in: path, required: true, schema: { $ref: '#/components/schemas/Identifier' } }
+        - { name: name, in: path, required: true, schema: { $ref: '#/components/schemas/Identifier' } }
+        - { name: from, in: query, schema: { type: string, format: date-time }, description: 'Inclusive, defaults to one hour ago' }
+        - { name: to, in: query, schema: { type: string, format: date-time }, description: 'Exclusive, defaults to now' }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 500 } }
+      responses:
+        '200':
+          description: Points in chronological order
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Point' }
+        '400': { $ref: '#/components/responses/Invalid' }
+  /rules:
+    get:
+      summary: List alert rules
+      responses:
+        '200':
+          description: Alert rules
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Rule' }
+    post:
+      summary: Create a threshold rule for a source and metric
+      description: The rule starts with the next new measurement.
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RuleInput' }
+      responses:
+        '201':
+          description: Created rule with its ID
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Rule' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { description: Identical rule already exists }
+  /alerts:
+    get:
+      summary: List recent alert incidents, optionally only active ones
+      parameters:
+        - { name: active, in: query, schema: { type: boolean, default: false } }
+      responses:
+        '200':
+          description: Up to 100 incidents, newest openings first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Alert' }
+        '400': { $ref: '#/components/responses/Invalid' }
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: Used when MONITOR_WRITE_TOKEN is configured.
+  responses:
+    Invalid: { description: Invalid JSON, measurement or query parameters }
+    Unauthorized: { description: Missing or invalid write token }
+  schemas:
+    Identifier:
+      type: string
+      pattern: '^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$'
+    Batch:
+      type: object
+      required: [source, observed_at, samples]
+      properties:
+        source: { $ref: '#/components/schemas/Identifier' }
+        observed_at: { type: string, format: date-time }
+        samples:
+          type: array
+          minItems: 1
+          maxItems: 256
+          items:
+            type: object
+            required: [name, value]
+            properties:
+              name: { $ref: '#/components/schemas/Identifier' }
+              value: { type: number, format: double }
+    Point:
+      type: object
+      required: [observed_at, value]
+      properties:
+        observed_at: { type: string, format: date-time }
+        value: { type: number, format: double }
+    Series:
+      type: object
+      required: [source, name, latest]
+      properties:
+        source: { $ref: '#/components/schemas/Identifier' }
+        name: { $ref: '#/components/schemas/Identifier' }
+        latest: { $ref: '#/components/schemas/Point' }
+    RuleInput:
+      type: object
+      required: [source, metric, operator, threshold]
+      properties:
+        source: { $ref: '#/components/schemas/Identifier' }
+        metric: { $ref: '#/components/schemas/Identifier' }
+        operator: { type: string, enum: [gt, lt] }
+        threshold: { type: number, format: double }
+    Rule:
+      allOf:
+        - { $ref: '#/components/schemas/RuleInput' }
+        - type: object
+          required: [id]
+          properties:
+            id: { type: integer, format: int64 }
+    Alert:
+      type: object
+      required: [id, rule, opened_at, opened_value, resolved_at, resolved_value]
+      properties:
+        id: { type: integer, format: int64 }
+        rule: { $ref: '#/components/schemas/Rule' }
+        opened_at: { type: string, format: date-time }
+        opened_value: { type: number, format: double }
+        resolved_at: { type: string, format: date-time, nullable: true }
+        resolved_value: { type: number, format: double, nullable: true }
