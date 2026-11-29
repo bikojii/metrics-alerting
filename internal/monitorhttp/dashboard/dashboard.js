@@ -9,6 +9,81 @@ const api = "/api/v1";
 let series = [];
 let points = [];
 let historyRequest = 0;
+let plottedSeries = "";
+const metrics = {
+  app_cpu_percent: ["Процессор", "%", "Загрузка CPU медиасервера. В Compose 100 % соответствует выделенному ядру."],
+  app_memory_used_mb: ["Оперативная память", "МБ", "Память медиасервера. В контейнере учитывается также файловый кэш."],
+  app_memory_percent: ["Доля лимита памяти", "%", "Память медиаконтейнера относительно его лимита."],
+  app_memory_limit_mb: ["Лимит памяти", "МБ", "Лимит оперативной памяти для медиаконтейнера."],
+  app_demo_disk_mb: ["Тестовая запись на диск", "МБ", "Размер файла, созданного кнопкой демонстрации."],
+  app_disk_percent: ["Заполненность диска", "%", "Занятое место на файловой системе медиасервера."],
+  app_disk_used_mb: ["Занято на диске", "МБ", "Общий объём занятых блоков на файловой системе медиасервера."],
+  app_go_heap_mb: ["Память Go", "МБ", "Объём занятых объектов в куче Go."],
+  app_http_last_ms: ["Задержка ответа", "мс", "Время обработки последнего запроса к медиа."],
+  app_http_mean_ms: ["Средняя задержка", "мс", "Среднее время ответа сервера с момента запуска."],
+  app_http_requests_total: ["Запросы к медиа", "шт.", "Число запросов к медиаресурсам с момента запуска."],
+  app_http_errors_total: ["Ошибки HTTP", "шт.", "Число ответов 4xx и 5xx с момента запуска."],
+  app_media_mb_total: ["Передано данных", "МБ", "Объём ответов медиасервера с момента запуска. 1 МБ = 1 000 000 байт."],
+  app_media_bytes_total: ["Передано данных", "байт", "Объём ответов медиасервера в байтах."],
+  app_up: ["Доступность", "", "1 — агент получает метрики, 0 — опрос не удался."],
+  host_cpu_percent: ["Процессор хоста агента", "%", ""],
+  host_memory_percent: ["Память хоста агента", "%", ""],
+  host_disk_percent: ["Диск хоста агента", "%", ""]
+};
+const primary = [
+  "app_cpu_percent", "app_memory_used_mb", "app_demo_disk_mb", "app_http_last_ms",
+  "app_http_requests_total", "app_media_mb_total"
+];
+const info = (name) => Object.hasOwn(metrics, name) ? metrics[name] : [name, "", ""];
+const nameOf = (name) => info(name)[0];
+const sourceName = (source) => source === "media-demo" ? "Медиастудия" : source;
+const unitOf = (name) => info(name)[1];
+function quantity(name, value) {
+  if (name === "app_up") return value === 1 ? "Доступен" : "Недоступен";
+  const unit = unitOf(name);
+  return number.format(value) + (unit ? " " + unit : "");
+}
+function fillDatalist(id, values, labels) {
+  byId(id).replaceChildren(...values.map((value) => {
+    const option = document.createElement("option");
+    option.value = value;
+    option.label = labels(value);
+    return option;
+  }));
+}
+function ruleUnit() {
+  const unit = unitOf(byId("rule-form").elements.metric.value);
+  byId("threshold-label").textContent = unit ? "Порог, " + unit : "Порог";
+}
+function renderCards() {
+  const cards = byId("metric-cards");
+  const source = byId("source").value, selected = byId("metric").value;
+  const focused = cards.contains(document.activeElement) ? document.activeElement.dataset.metric : null;
+  const available = new Map(series.filter((item) => item.source === source).map((item) => [item.name, item]));
+  const featured = primary.filter((name) => available.has(name));
+  cards.hidden = featured.length === 0;
+  cards.replaceChildren(...featured.map((name) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.title = info(name)[2];
+    button.dataset.metric = name;
+    button.setAttribute("aria-pressed", String(name === selected));
+    const label = document.createElement("span");
+    label.textContent = nameOf(name);
+    const value = document.createElement("strong");
+    value.textContent = quantity(name, available.get(name).latest.value);
+    button.append(label, value);
+    return button;
+  }));
+  if (focused) [...cards.children].find((button) => button.dataset.metric === focused)?.focus({ preventScroll: true });
+}
+byId("metric-cards").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-metric]");
+  if (!button) return;
+  byId("metric").value = button.dataset.metric;
+  history().catch(showError);
+  byId("metric-cards").querySelector('[aria-pressed="true"]')?.focus();
+});
 
 async function request(path, options) {
   const response = await fetch(api + path, { cache: "no-store", ...options });
@@ -17,14 +92,17 @@ async function request(path, options) {
   return body;
 }
 
-function fillSelect(select, values) {
+function fillSelect(select, values, labels = (value) => value) {
   const current = select.value;
-  select.replaceChildren(...values.map((value) => new Option(value, value)));
+  select.replaceChildren(...values.map((value) => new Option(labels(value), value)));
   if (values.includes(current)) select.value = current;
 }
 
 function updateMetrics() {
-  fillSelect(byId("metric"), series.filter((row) => row.source === byId("source").value).map((row) => row.name));
+  const names = series.filter((row) => row.source === byId("source").value).map((row) => row.name);
+  const preferred = primary.filter((name) => names.includes(name));
+  fillSelect(byId("metric"), [...preferred, ...names.filter((name) => !preferred.includes(name))],
+    (name) => unitOf(name) ? nameOf(name) + ", " + unitOf(name) : nameOf(name));
 }
 
 function cell(text) {
@@ -55,7 +133,9 @@ function draw() {
   const values = points.map((point) => point.value);
   const first = Date.parse(points[0].observed_at);
   const last = Date.parse(points[points.length - 1].observed_at);
-  const min = Math.min(...values), max = Math.max(...values);
+  const unit = unitOf(byId("metric").value);
+  const min = unit === "%" ? Math.min(0, ...values) : Math.min(...values);
+  const max = unit === "%" ? Math.max(100, ...values) : Math.max(...values);
   const margin = { left: 68, right: 22, top: 16, bottom: 30 };
   const plotWidth = width - margin.left - margin.right;
   const plotHeight = height - margin.top - margin.bottom;
@@ -105,7 +185,11 @@ async function history() {
   const id = ++historyRequest;
   const source = byId("source").value, name = byId("metric").value;
   const row = series.find((series) => series.source === source && series.name === name);
-  byId("value").textContent = row ? number.format(row.latest.value) : "—";
+  byId("value").textContent = row ? quantity(name, row.latest.value) : "—";
+  byId("metric-description").textContent = info(name)[2];
+  byId("rule-for-metric").hidden = !row;
+  byId("plot").setAttribute("aria-label", name ? "График: " + nameOf(name) : "График выбранной метрики");
+  renderCards();
   byId("sample-time").textContent = row ? formatTime(row.latest.observed_at) : "";
   let next = [];
   if (row) {
@@ -114,19 +198,20 @@ async function history() {
   }
   if (id !== historyRequest) return;
   points = next;
-  byId("points").replaceChildren(...points.slice(-10).reverse().map((point) => tableRow([formatTime(point.observed_at), number.format(point.value)])));
+  byId("points").replaceChildren(...points.slice(-10).reverse().map((point) => tableRow([formatTime(point.observed_at), quantity(name, point.value)])));
   draw();
 }
 
 function condition(rule) {
-  return (rule.operator === "gt" ? "> " : "< ") + number.format(rule.threshold);
+  const unit = unitOf(rule.metric);
+  return (rule.operator === "gt" ? "> " : "< ") + number.format(rule.threshold) + (unit ? " " + unit : "");
 }
 
 function showAlerts(alerts, active) {
   byId("active-count").textContent = active.length === 100 ? "100+" : active.length;
   const rows = alerts.filter((alert) => !byId("active-only").checked || !alert.resolved_at);
   byId("alerts").replaceChildren(...rows.map((alert) => {
-    const row = tableRow(["", alert.rule.source + " / " + alert.rule.metric, condition(alert.rule),
+    const row = tableRow(["", sourceName(alert.rule.source) + " / " + nameOf(alert.rule.metric), condition(alert.rule),
       formatTime(alert.opened_at), formatTime(alert.resolved_at)]);
     const state = document.createElement("span");
     state.className = alert.resolved_at ? "status" : "status active";
@@ -151,12 +236,15 @@ async function refresh() {
       request("/series"), request("/alerts"), request("/alerts?active=true"), request("/rules")
     ]);
     series = catalog;
-    fillSelect(byId("source"), [...new Set(series.map((row) => row.source))]);
+    const sources = [...new Set(series.map((row) => row.source))];
+    fillSelect(byId("source"), sources, sourceName);
+    fillDatalist("known-sources", sources, sourceName);
+    fillDatalist("known-metrics", [...new Set(series.map((row) => row.name))], nameOf);
     updateMetrics();
     showAlerts(byId("active-only").checked ? active : alerts, active);
     byId("rules").replaceChildren(...rules.map((rule) => {
       const li = document.createElement("li");
-      li.textContent = rule.source + " / " + rule.metric + " " + condition(rule);
+      li.textContent = sourceName(rule.source) + " / " + nameOf(rule.metric) + " " + condition(rule);
       return li;
     }));
     await history();
@@ -171,6 +259,15 @@ byId("metric").addEventListener("change", () => history().catch(showError));
 byId("range").addEventListener("change", () => history().catch(showError));
 byId("active-only").addEventListener("change", refresh);
 new ResizeObserver(draw).observe(byId("plot"));
+
+byId("rule-form").elements.metric.addEventListener("input", ruleUnit);
+byId("rule-for-metric").addEventListener("click", () => {
+  const form = byId("rule-form");
+  form.elements.source.value = byId("source").value;
+  form.elements.metric.value = byId("metric").value;
+  ruleUnit();
+  form.elements.threshold.focus();
+});
 
 byId("rule-form").addEventListener("submit", async (event) => {
   event.preventDefault();

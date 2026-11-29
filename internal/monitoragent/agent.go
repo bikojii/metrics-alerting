@@ -14,11 +14,12 @@ import (
 )
 
 type Agent struct {
-	Source string
-	Server string
-	Target string
-	Token  string
-	Disk   string
+	Source     string
+	Server     string
+	Target     string
+	Token      string
+	Disk       string
+	TargetOnly bool
 
 	client *http.Client
 	cpu    *cpuTicks
@@ -57,15 +58,10 @@ func (a *Agent) Run(ctx context.Context, poll, report time.Duration) {
 
 func (a *Agent) collect(ctx context.Context) monitor.Batch {
 	at := time.Now().UTC()
-	samples, cpu := hostSamples(a.Disk)
-	if a.cpu != nil && cpu != nil && cpu.total > a.cpu.total && cpu.idle >= a.cpu.idle {
-		total := cpu.total - a.cpu.total
-		idle := cpu.idle - a.cpu.idle
-		if idle <= total {
-			samples = append(samples, monitor.Sample{Name: "host_cpu_percent", Value: 100 * float64(total-idle) / float64(total)})
-		}
+	var samples []monitor.Sample
+	if !a.TargetOnly {
+		samples = a.collectHost()
 	}
-	a.cpu = cpu
 	if a.Target != "" {
 		values, err := a.application(ctx)
 		if err != nil {
@@ -81,6 +77,21 @@ func (a *Agent) collect(ctx context.Context) monitor.Batch {
 		}
 	}
 	return monitor.Batch{Source: a.Source, ObservedAt: at, Samples: samples}
+}
+
+func (a *Agent) collectHost() []monitor.Sample {
+	samples, cpu := hostSamples(a.Disk)
+	previous := a.cpu
+	a.cpu = cpu
+	if previous == nil || cpu == nil || cpu.total <= previous.total || cpu.idle < previous.idle {
+		return samples
+	}
+	total := cpu.total - previous.total
+	idle := cpu.idle - previous.idle
+	if idle <= total {
+		samples = append(samples, monitor.Sample{Name: "host_cpu_percent", Value: 100 * float64(total-idle) / float64(total)})
+	}
+	return samples
 }
 
 func (a *Agent) application(ctx context.Context) (map[string]float64, error) {

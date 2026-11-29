@@ -2,16 +2,25 @@ package main
 
 import (
 	"bytes"
-	"encoding/binary"
+	"context"
+	"embed"
 	"encoding/json"
+	"errors"
 	"flag"
+	"html/template"
+	"io/fs"
 	"log"
-	"math"
 	"net/http"
+	"os"
+	"os/signal"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 )
+
+//go:embed studio
+var studio embed.FS
 
 type mediaStats struct {
 	mu         sync.Mutex
@@ -49,6 +58,9 @@ func (s *mediaStats) observe(next http.HandlerFunc) http.HandlerFunc {
 		start := time.Now()
 		result := &responseStats{ResponseWriter: w}
 		next(result, r)
+		if r.Context().Err() != nil && result.status == 0 {
+			return
+		}
 		elapsed := float64(time.Since(start)) / float64(time.Millisecond)
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -62,81 +74,134 @@ func (s *mediaStats) observe(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func (s *mediaStats) snapshot(w http.ResponseWriter, _ *http.Request) {
+func (s *mediaStats) addTo(values map[string]float64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	mean := 0.0
 	if s.requests > 0 {
 		mean = s.durationMS / float64(s.requests)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]float64{
-		"http_requests_total": float64(s.requests), "http_errors_total": float64(s.errors),
-		"http_last_ms": s.lastMS, "http_mean_ms": mean, "media_bytes_total": float64(s.bytes),
-	})
+	values["http_requests_total"] = float64(s.requests)
+	values["http_errors_total"] = float64(s.errors)
+	values["http_last_ms"] = s.lastMS
+	values["http_mean_ms"] = mean
+	values["media_bytes_total"] = float64(s.bytes)
+	values["media_mb_total"] = float64(s.bytes) / mb
 }
 
-func track() []byte {
-	const rate, duration = 16000, 8
-	const size = rate * duration * 2
-	data := make([]byte, 44+size)
-	copy(data, "RIFF")
-	binary.LittleEndian.PutUint32(data[4:], 36+size)
-	copy(data[8:], "WAVEfmt ")
-	binary.LittleEndian.PutUint32(data[16:], 16)
-	binary.LittleEndian.PutUint16(data[20:], 1)
-	binary.LittleEndian.PutUint16(data[22:], 1)
-	binary.LittleEndian.PutUint32(data[24:], rate)
-	binary.LittleEndian.PutUint32(data[28:], rate*2)
-	binary.LittleEndian.PutUint16(data[32:], 2)
-	binary.LittleEndian.PutUint16(data[34:], 16)
-	copy(data[36:], "data")
-	binary.LittleEndian.PutUint32(data[40:], size)
-	for i := 0; i < rate*duration; i++ {
-		t := float64(i) / rate
-		envelope := math.Min(1, 4*math.Min(t, duration-t))
-		sample := int16(2500 * envelope * (math.Sin(2*math.Pi*220*t) + 0.4*math.Sin(2*math.Pi*330*t)))
-		binary.LittleEndian.PutUint16(data[44+i*2:], uint16(sample))
+func writeJSON(w http.ResponseWriter, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func serveTrack(w http.ResponseWriter, r *http.Request, name string, started time.Time, audio []byte) {
+	if raw := r.URL.Query().Get("delay_ms"); raw != "" {
+		delay, err := strconv.Atoi(raw)
+		if err != nil || delay < 0 || delay > 1500 {
+			http.Error(w, "delay_ms must be between 0 and 1500", http.StatusBadRequest)
+			return
+		}
+		timer := time.NewTimer(time.Duration(delay) * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-r.Context().Done():
+			return
+		}
 	}
-	return data
+	w.Header().Set("Content-Type", "audio/wav")
+	http.ServeContent(w, r, name, started, bytes.NewReader(audio))
+}
+
+func mediaHandler(containerMetrics bool, demo *demoLoad) http.Handler {
+	stats := &mediaStats{}
+	res := &resources{container: containerMetrics}
+	res.read()
+	page := template.Must(template.ParseFS(studio, "studio/index.html"))
+	assets, err := fs.Sub(studio, "studio/assets")
+	if err != nil {
+		panic(err)
+	}
+	tracks := make(map[string][]byte, len(playlist))
+	for _, track := range playlist {
+		tracks[track.File] = makeTrack(track)
+	}
+	started := time.Now()
+	router := http.NewServeMux()
+	router.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if err := page.Execute(w, struct {
+			Demo   bool
+			Tracks []track
+		}{demo != nil, playlist}); err != nil {
+			log.Printf("render studio: %v", err)
+		}
+	})
+	router.Handle("GET /studio/", http.StripPrefix("/studio/", http.FileServer(http.FS(assets))))
+	router.HandleFunc("GET /telemetry", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		values := res.read()
+		stats.addTo(values)
+		if demo != nil {
+			values["demo_disk_mb"] = float64(demo.snapshot().DiskMB)
+		}
+		writeJSON(w, values)
+	})
+	router.HandleFunc("GET /media/unavailable", stats.observe(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "demo media unavailable", http.StatusServiceUnavailable)
+	}))
+	router.HandleFunc("GET /media/{file}", stats.observe(func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("file")
+		audio, exists := tracks[name]
+		if !exists {
+			http.NotFound(w, r)
+			return
+		}
+		serveTrack(w, r, name, started, audio)
+	}))
+	if demo != nil {
+		router.HandleFunc("GET /demo/load", demo.handle)
+		router.HandleFunc("POST /demo/load", demo.handle)
+	}
+	return router
 }
 
 func main() {
 	address := flag.String("a", "127.0.0.1:8081", "Demo media server address")
+	containerMetrics := flag.Bool("container-metrics", false, "Read metrics from the container's private cgroup")
+	enableDemo := flag.Bool("demo-load", false, "Enable bounded demo load controls")
 	flag.Parse()
-	stats := &mediaStats{}
-	audio := track()
-	started := time.Now()
-	router := http.NewServeMux()
-	router.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(`<!doctype html><html lang="ru"><meta charset="utf-8">
-<title>Демо медиасервера</title><h1>Тестовый аудиопоток</h1>
-<audio controls preload="none" src="/media/track.wav"></audio></html>`))
-	})
-	router.HandleFunc("GET /telemetry", stats.snapshot)
-	router.HandleFunc("GET /media/unavailable", stats.observe(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "demo media unavailable", http.StatusServiceUnavailable)
-	}))
-	router.HandleFunc("GET /media/track.wav", stats.observe(func(w http.ResponseWriter, r *http.Request) {
-		if raw := r.URL.Query().Get("delay_ms"); raw != "" {
-			delay, err := strconv.Atoi(raw)
-			if err != nil || delay < 0 || delay > 1500 {
-				http.Error(w, "delay_ms must be between 0 and 1500", http.StatusBadRequest)
-				return
+	var demo *demoLoad
+	if *enableDemo {
+		demo = &demoLoad{}
+		defer func() {
+			if err := demo.close(); err != nil {
+				log.Printf("release demo load: %v", err)
 			}
-			timer := time.NewTimer(time.Duration(delay) * time.Millisecond)
-			defer timer.Stop()
-			select {
-			case <-timer.C:
-			case <-r.Context().Done():
-				return
-			}
+		}()
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	server := &http.Server{Addr: *address, Handler: mediaHandler(*containerMetrics, demo), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second}
+	shutdown := make(chan struct{})
+	go func() {
+		defer close(shutdown)
+		<-ctx.Done()
+		timeout, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		if err := server.Shutdown(timeout); err != nil {
+			_ = server.Close()
 		}
-		w.Header().Set("Content-Type", "audio/wav")
-		http.ServeContent(w, r, "track.wav", started, bytes.NewReader(audio))
-	}))
-	server := &http.Server{Addr: *address, Handler: router, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second}
-	log.Printf("Demo media on %s", *address)
-	log.Fatal(server.ListenAndServe())
+	}()
+	log.Printf("Media Studio on %s", *address)
+	err := server.ListenAndServe()
+	stop()
+	<-shutdown
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Printf("media server: %v", err)
+		if demo != nil {
+			_ = demo.close()
+		}
+		os.Exit(1)
+	}
 }

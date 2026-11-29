@@ -26,13 +26,16 @@ services:
   media:
     image: coursework/metrics-alerting:local
     pull_policy: never
-    command: ["media", "-a", "0.0.0.0:8081"]
+    command: ["media", "-a", "0.0.0.0:8081", "-container-metrics", "-demo-load"]
+    cgroup: private
+    cpus: 1.0
+    mem_limit: 256m
     ports:
       - "127.0.0.1:8081:8081"
   agent:
     image: coursework/metrics-alerting:local
     pull_policy: never
-    command: ["agent", "-a", "http://monitor:8080", "-source", "media-demo", "-metrics-url", "http://media:8081/telemetry", "-p", "2", "-r", "2"]
+    command: ["agent", "-a", "http://monitor:8080", "-source", "media-demo", "-metrics-url", "http://media:8081/telemetry", "-target-only", "-p", "2", "-r", "2"]
     environment:
       MONITOR_WRITE_TOKEN: ${MONITOR_WRITE_TOKEN:-demo-monitor-token}
     depends_on:
